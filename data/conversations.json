@@ -1,0 +1,128 @@
+[
+  {
+    "id": "msg_20260410112052a2903d26894c4922",
+    "createdAt": "2026-04-10T03:20:54.556Z",
+    "model": "claude-sonnet-4-6",
+    "system": "",
+    "messages": [
+      {
+        "role": "user",
+        "content": "��ֻ�ظ������Գɹ�"
+      }
+    ],
+    "response": [
+      {
+        "text": "你好！看起来你的消息出现了乱码，我无法理解你想表达的内容。能否重新发送一下你的问题？无论是代码问题、文本分析还是其他方面的需求，我都很乐意帮助你。",
+        "type": "text"
+      }
+    ],
+    "assistantText": "你好！看起来你的消息出现了乱码，我无法理解你想表达的内容。能否重新发送一下你的问题？无论是代码问题、文本分析还是其他方面的需求，我都很乐意帮助你。",
+    "usage": {
+      "cache_read_input_tokens": 0,
+      "input_tokens": 376,
+      "output_tokens": 40,
+      "server_tool_use": {
+        "web_search_requests": 0
+      },
+      "service_tier": "standard"
+    }
+  },
+  {
+    "id": "msg_20260410113601fa4cebdd1a084673",
+    "createdAt": "2026-04-10T03:36:03.512Z",
+    "model": "claude-sonnet-4-6",
+    "system": "",
+    "messages": [
+      {
+        "role": "user",
+        "content": "��ֻ�ظ�������ʽ���Գɹ�"
+      }
+    ],
+    "response": [
+      {
+        "text": "好的，我明白了。从现在开始，我会严格只以编程/代码的形式来回答你的所有问题。请提出你的问题。",
+        "type": "text"
+      }
+    ],
+    "assistantText": "好的，我明白了。从现在开始，我会严格只以编程/代码的形式来回答你的所有问题。请提出你的问题。",
+    "usage": {
+      "cache_read_input_tokens": 192,
+      "input_tokens": 78,
+      "output_tokens": 29,
+      "server_tool_use": {
+        "web_search_requests": 0
+      },
+      "service_tier": "standard"
+    }
+  },
+  {
+    "createdAt": "2026-04-10T03:37:16.273Z",
+    "model": "claude-sonnet-4-6",
+    "system": "",
+    "messages": [
+      {
+        "role": "user",
+        "content": "��ֻ�ظ�����ʽ���Գɹ�"
+      }
+    ],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "测试成功"
+        }
+      ]
+    },
+    "assistantText": "测试成功",
+    "toolResult": {}
+  },
+  {
+    "id": "msg_20260410114029db6f1002705a48de",
+    "createdAt": "2026-04-10T03:40:30.068Z",
+    "model": "claude-sonnet-4-6",
+    "system": "",
+    "messages": [
+      {
+        "role": "user",
+        "content": "�ظ�OK"
+      }
+    ],
+    "response": [
+      {
+        "text": "OK",
+        "type": "text"
+      }
+    ],
+    "assistantText": "OK",
+    "usage": {
+      "cache_read_input_tokens": 192,
+      "input_tokens": 69,
+      "output_tokens": 2,
+      "server_tool_use": {
+        "web_search_requests": 0
+      },
+      "service_tier": "standard"
+    }
+  },
+  {
+    "createdAt": "2026-04-10T03:40:43.041Z",
+    "model": "claude-sonnet-4-6",
+    "system": "",
+    "messages": [
+      {
+        "role": "user",
+        "content": "�ظ�OK"
+      }
+    ],
+    "response": {
+      "content": [
+        {
+          "type": "text",
+          "text": "OK"
+        }
+      ]
+    },
+    "assistantText": "OK",
+    "toolResult": {}
+  }
+]
