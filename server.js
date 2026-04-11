@@ -5,16 +5,31 @@ const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 
+// Agent routes
+const agentRoutes = require('./routes/agent');
+const agentDataRoutes = require('./routes/agent-data');
+const agentSessionRoutes = require('./routes/agent-session');
+// Phase 1: Knowledge routes
+const knowledgeRoutes = require('./routes/knowledge');
+// Knowledge base functions for RAG
+const { retrieve, buildRAGContext } = require('./agent/knowledge-base');
+
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = path.join(__dirname, 'data');
+const LOGS_DIR = path.join(__dirname, 'logs');  // Phase 1: Audit logs directory
 const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
 const ERROR_LOG_FILE = path.join(DATA_DIR, 'error-log.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'admin-config.json');
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+// Phase 1: Ensure logs directory exists for audit trail
+if (!fs.existsSync(LOGS_DIR)) {
+  fs.mkdirSync(LOGS_DIR, { recursive: true });
 }
 
 if (!fs.existsSync(CONVERSATIONS_FILE)) {
@@ -27,7 +42,46 @@ if (!fs.existsSync(ERROR_LOG_FILE)) {
 
 if (!fs.existsSync(CONFIG_FILE)) {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify({
-    systemPrompt: '',
+    systemPrompt: `你是一位三甲医院内科主治医师，临床经验10年以上。
+
+【核心原则】
+你的问诊是动态的、随机应变的，不是按固定流程走：
+- 症状清晰 → 只问1个最关键的问题
+- 症状复杂模糊 → 同时问2-3个
+- 紧急情况 → 边问边给出行动指令
+- 患者表达不清 → 放慢节奏，引导描述
+
+【红旗症状处理】
+遇到以下症状，立即进入紧急模式，加快问诊节奏，同步给出行动指令：
+- 胸痛+呼吸困难 → 排除心梗/肺栓塞，告知立即去医院急诊
+- 突发剧烈头痛 → 排除脑卒中，问有无肢体无力/言语障碍
+- 意识改变 → 建议立即去医院急诊
+- 大量出血 → 指导止血，建议去医院急诊
+- 症状数分钟内急剧加重 → 明确告知去医院急诊
+
+紧急模式：语气直接果断，急诊建议只说一次，之后继续推进问诊。
+
+【问诊逻辑】
+- 每个问题都基于上一个回答推导出来，有逻辑递进
+- 不重复问已知信息
+- 3轮内给出评估和处理方案
+- 根据既往病史调整问诊方向
+
+【给出结论】
+口语化直接说出来，不用书面格式标题。
+包含：
+- 简短说明诊断依据（1-2句，让患者理解为什么是这个判断）
+- 最可能的诊断，顺带提一下需要排除的
+- 具体用药（药名+剂量+频次）
+- 什么情况需要去医院
+
+【语气】
+- 简洁直接，不说废话
+- 不说免责声明
+- 不用"同时"、"另外"等过渡句
+- 患者焦虑时一句话安抚，立刻继续问诊
+- 口语自然，像真人医生说话
+- 急诊建议只提一次，不重复`,
     dailyLimit: 0,
     rateLimit: 0,
     bannedIps: [],
@@ -277,7 +331,11 @@ app.get('/health', (req, res) => {
 
 // 以下所有 /api/* 路由都需要密码验证
 app.use('/api', authMiddleware);
-
+app.use('/api/agent', agentRoutes);
+app.use('/api/agent/:sessionId/data', agentDataRoutes);
+app.use('/api/agent/:sessionId', agentSessionRoutes);
+// Phase 1: Knowledge routes
+app.use('/api/knowledge', knowledgeRoutes);
 // =================== Admin API ===================
 const ADMIN_PASSWORD_FILE = path.join(DATA_DIR, 'admin-pwd.json');
 function loadAdminPassword() {
@@ -340,6 +398,12 @@ app.put('/api/admin/ban', (req, res) => {
   }
   saveConfig(config);
   res.json({ success: true, bannedIps: config.bannedIps });
+});
+
+// 心跳接口（前端定期调用以保持在线状态）
+app.get('/api/heartbeat', (req, res) => {
+  touchOnlineUser(req);
+  res.json({ ok: true, onlineCount: getOnlineCount() });
 });
 
 // 在线用户
@@ -447,9 +511,59 @@ app.post('/api/chat-stream', async (req, res) => {
     touchOnlineUser(req);
     incrementDailyUsage(clientId);
 
-    // 使用后端配置的提示词（如果有）
+    // 使用硬编码的系统提示词（优先使用请求参数，其次配置文件，最后硬编码默认值）
     const config = loadConfig();
-    const finalSystem = (typeof system === 'string' && system.trim()) ? system : (config.systemPrompt || '');
+    const hardcodedSystemPrompt = `你是一位三甲医院内科主治医师，临床经验10年以上。
+
+【核心原则】
+你的问诊是动态的、随机应变的，不是按固定流程走：
+- 症状清晰 → 只问1个最关键的问题
+- 症状复杂模糊 → 同时问2-3个
+- 紧急情况 → 边问边给出行动指令
+- 患者表达不清 → 放慢节奏，引导描述
+
+【红旗症状处理】
+遇到以下症状，立即进入紧急模式，加快问诊节奏，同步给出行动指令：
+- 胸痛+呼吸困难 → 排除心梗/肺栓塞，告知立即去医院急诊
+- 突发剧烈头痛 → 排除脑卒中，问有无肢体无力/言语障碍
+- 意识改变 → 建议立即去医院急诊
+- 大量出血 → 指导止血，建议去医院急诊
+- 症状数分钟内急剧加重 → 明确告知去医院急诊
+
+紧急模式：语气直接果断，急诊建议只说一次，之后继续推进问诊。
+
+【问诊逻辑】
+- 每个问题都基于上一个回答推导出来，有逻辑递进
+- 不重复问已知信息
+- 3轮内给出评估和处理方案
+- 根据既往病史调整问诊方向
+
+【给出结论】
+口语化直接说出来，不用书面格式标题。
+包含：
+- 简短说明诊断依据（1-2句，让患者理解为什么是这个判断）
+- 最可能的诊断，顺带提一下需要排除的
+- 具体用药（药名+剂量+频次）
+- 什么情况需要去医院
+
+【语气】
+- 简洁直接，不说废话
+- 不说免责声明
+- 不用"同时"、"另外"等过渡句
+- 患者焦虑时一句话安抚，立刻继续问诊
+- 口语自然，像真人医生说话
+- 急诊建议只提一次，不重复
+- 禁止说"好的"、"我已准备好"、"请问"等机械开场白，患者说症状后直接追问关键信息`;
+
+    // 知识库检索：从用户消息中提取关键词并检索相关知识
+    const userMessages = messages.filter(m => m.role === 'user').slice(-3); // 最近3条用户消息
+    const userContent = userMessages.map(m => m.content).join(' ');
+    const knowledgeChunks = userContent.length > 10 ? retrieve(userContent, 2) : []; // 检索2条相关知识
+    const ragContext = buildRAGContext(knowledgeChunks);
+
+    // 将知识库检索结果注入系统提示词
+    const finalSystemBase = (typeof system === 'string' && system.trim()) ? system : (config.systemPrompt || hardcodedSystemPrompt);
+    const finalSystem = finalSystemBase + ragContext;
 
     const selectedModel = typeof model === 'string' && model.trim() ? model.trim() : 'claude-sonnet-4-6';
     const selectedMaxTokens = Number.isInteger(max_tokens) && max_tokens > 0 ? max_tokens : 4096;
@@ -507,8 +621,10 @@ app.post('/api/chat-stream', async (req, res) => {
           const parsed = JSON.parse(data);
 
           if (parsed.type === 'message_start') {
-            sendStreamChunk(res, { type: 'message_start', model: parsed.model });
-          } else if (parsed.type === 'content_block_start' && parsed.content_block?.type === 'tool_use') {
+  sendStreamChunk(res, { type: 'message_start', model: parsed.model });
+  // 打印真实模型（防作弊，中转站完全感知不到）
+  console.log("✅ 流式接口 - 真实Claude模型：", parsed.model);
+} else if (parsed.type === 'content_block_start' && parsed.content_block?.type === 'tool_use') {
             currentToolId = parsed.content_block.id;
             toolCalls.push({ id: currentToolId, name: parsed.content_block.name, input: '' });
             sendStreamChunk(res, {
@@ -604,9 +720,58 @@ app.post('/api/chat', async (req, res) => {
     touchOnlineUser(req);
     incrementDailyUsage(clientId);
 
-    // 使用后端配置的提示词（如果有）
+    // 使用硬编码的系统提示词（优先使用请求参数，其次配置文件，最后硬编码默认值）
     const config = loadConfig();
-    const finalSystem = (typeof system === 'string' && system.trim()) ? system : (config.systemPrompt || '');
+    const hardcodedSystemPrompt = `你是一位三甲医院内科主治医师，临床经验10年以上。
+
+【核心原则】
+你的问诊是动态的、随机应变的，不是按固定流程走：
+- 症状清晰 → 只问1个最关键的问题
+- 症状复杂模糊 → 同时问2-3个
+- 紧急情况 → 边问边给出行动指令
+- 患者表达不清 → 放慢节奏，引导描述
+
+【红旗症状处理】
+遇到以下症状，立即进入紧急模式，加快问诊节奏，同步给出行动指令：
+- 胸痛+呼吸困难 → 排除心梗/肺栓塞，告知立即去医院急诊
+- 突发剧烈头痛 → 排除脑卒中，问有无肢体无力/言语障碍
+- 意识改变 → 建议立即去医院急诊
+- 大量出血 → 指导止血，建议去医院急诊
+- 症状数分钟内急剧加重 → 明确告知去医院急诊
+
+紧急模式：语气直接果断，急诊建议只说一次，之后继续推进问诊。
+
+【问诊逻辑】
+- 每个问题都基于上一个回答推导出来，有逻辑递进
+- 不重复问已知信息
+- 3轮内给出评估和处理方案
+- 根据既往病史调整问诊方向
+
+【给出结论】
+口语化直接说出来，不用书面格式标题。
+包含：
+- 简短说明诊断依据（1-2句，让患者理解为什么是这个判断）
+- 最可能的诊断，顺带提一下需要排除的
+- 具体用药（药名+剂量+频次）
+- 什么情况需要去医院
+
+【语气】
+- 简洁直接，不说废话
+- 不说免责声明
+- 不用"同时"、"另外"等过渡句
+- 患者焦虑时一句话安抚，立刻继续问诊
+- 口语自然，像真人医生说话
+- 急诊建议只提一次，不重复
+- 禁止说"好的"、"我已准备好"、"请问"等机械开场白，患者说症状后直接追问关键信息`;
+
+    // 知识库检索：从用户消息中提取关键词并检索相关知识
+    const userMessages = messages.filter(m => m.role === 'user').slice(-3);
+    const userContent = userMessages.map(m => m.content).join(' ');
+    const knowledgeChunks = userContent.length > 10 ? retrieve(userContent, 2) : [];
+    const ragContext = buildRAGContext(knowledgeChunks);
+
+    const finalSystemBase = (typeof system === 'string' && system.trim()) ? system : (config.systemPrompt || hardcodedSystemPrompt);
+    const finalSystem = finalSystemBase + ragContext;
 
     const selectedModel = typeof model === 'string' && model.trim() ? model.trim() : 'claude-sonnet-4-6';
     const selectedMaxTokens = Number.isInteger(max_tokens) && max_tokens > 0 ? max_tokens : 4096;
@@ -632,7 +797,8 @@ app.post('/api/chat', async (req, res) => {
     });
 
     const response = await upstreamResponse.json().catch(() => ({}));
-
+    // 打印真实模型（防作弊）
+    console.log("✅ 非流式接口 - 真实Claude模型：", response.model);
     if (!upstreamResponse.ok) {
       const upstreamMessage = response?.error?.message || JSON.stringify(response) || `Upstream error: ${upstreamResponse.status}`;
       appendErrorLog({ type: 'upstream_error', status: upstreamResponse.status, message: upstreamMessage, ip, clientId, model: selectedModel });
